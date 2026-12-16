@@ -140,6 +140,7 @@
   const emptyState = document.getElementById("empty-state");
   const bioOrganism = document.getElementById("bio-organism");
   const bioCaption = document.getElementById("bio-caption");
+  const scrollProgress = document.getElementById("scroll-progress");
   const filterChips = Array.from(document.querySelectorAll("[data-filter]"));
 
   const studentModal = document.getElementById("student-modal");
@@ -233,6 +234,7 @@
     nodes: [],
     seed: 0,
     wobble: 8,
+    scrollPhase: 0,
     pointer: { x: 140, y: 110, active: false },
     rafId: null
   };
@@ -245,11 +247,27 @@
     if (bioState.outerMembrane && bioState.innerMembrane) {
       bioState.outerMembrane.setAttribute(
         "d",
-        buildBlobPath(140, 110, 114, 88, 10, bioState.seed + 1.1 + t * 0.7, bioState.wobble * 0.9)
+        buildBlobPath(
+          140,
+          110,
+          114,
+          88,
+          10,
+          bioState.seed + 1.1 + t * 0.7 + bioState.scrollPhase,
+          bioState.wobble * 0.9
+        )
       );
       bioState.innerMembrane.setAttribute(
         "d",
-        buildBlobPath(140, 110, 96, 74, 10, bioState.seed - t * 0.9, bioState.wobble)
+        buildBlobPath(
+          140,
+          110,
+          96,
+          74,
+          10,
+          bioState.seed - t * 0.9 - bioState.scrollPhase * 1.2,
+          bioState.wobble
+        )
       );
     }
 
@@ -383,6 +401,58 @@
     return btn;
   };
 
+  const revealedStudentIds = new Set();
+
+  const revealObserver =
+    "IntersectionObserver" in window && !prefersReducedMotion()
+      ? new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting) return;
+              entry.target.classList.add("is-visible");
+              if (entry.target.dataset.studentId) {
+                revealedStudentIds.add(entry.target.dataset.studentId);
+              }
+              revealObserver.unobserve(entry.target);
+            });
+          },
+          { threshold: 0.08, rootMargin: "0px 0px -24px 0px" }
+        )
+      : null;
+
+  const observeReveal = (el, delayMs = 0) => {
+    el.classList.add("scroll-reveal");
+    if (!revealObserver) {
+      el.classList.add("is-visible");
+      return;
+    }
+    el.style.transitionDelay = `${delayMs}ms`;
+    revealObserver.observe(el);
+  };
+
+  const updateScrollEffects = () => {
+    const doc = document.documentElement;
+    const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
+    const ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+    if (scrollProgress) {
+      scrollProgress.style.width = `${(ratio * 100).toFixed(2)}%`;
+    }
+    if (!prefersReducedMotion()) {
+      doc.style.setProperty("--scroll-shift", Math.min(1, window.scrollY / 320).toFixed(3));
+      bioState.scrollPhase = window.scrollY * 0.008;
+    }
+  };
+
+  window.addEventListener("scroll", updateScrollEffects, { passive: true });
+
+  [
+    document.querySelector(".toolbar"),
+    document.querySelector(".roster-header"),
+    document.querySelector(".footer")
+  ].forEach((section, idx) => {
+    if (section) observeReveal(section, idx * 60);
+  });
+
   const renderRoster = (cls) => {
     const q = searchQuery.trim().toLowerCase();
     const visible = cls.students.filter((s) => {
@@ -411,6 +481,12 @@
 
       const li = document.createElement("li");
       li.className = "student-card";
+      li.dataset.studentId = s.id;
+      if (revealedStudentIds.has(s.id) || !revealObserver) {
+        li.classList.add("scroll-reveal", "is-visible");
+      } else {
+        observeReveal(li, Math.min(index, 6) * 45);
+      }
 
       const info = document.createElement("div");
       info.className = "student-info";
@@ -658,4 +734,5 @@
   });
 
   render();
+  updateScrollEffects();
 })();
