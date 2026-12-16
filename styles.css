@@ -212,7 +212,7 @@ h1 span {
   margin-top: 38px;
   padding: 24px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 16px;
   background: var(--surface);
 }
 
@@ -223,7 +223,7 @@ h1 span {
   flex: 0 0 46px;
   place-items: center;
   border: 1px solid var(--primary);
-  border-radius: 4px;
+  border-radius: 12px;
   color: var(--primary);
   font-size: 26px;
 }
@@ -273,7 +273,7 @@ h1 span {
   gap: 7px;
   padding: 12px 26px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 10px;
   font-size: 19px;
   font-weight: 400;
   line-height: 24px;
@@ -359,7 +359,7 @@ input:focus-visible {
 .subject-card {
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 16px;
   background: var(--surface);
   transition: border-color 140ms ease;
 }
@@ -401,7 +401,7 @@ input:focus-visible {
   height: 40px;
   place-items: center;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 8px;
   background: transparent;
   color: var(--secondary);
   font-size: 18px;
@@ -477,7 +477,7 @@ input:focus-visible {
 .empty-state {
   padding: 48px 16px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 16px;
   text-align: center;
 }
 
@@ -535,7 +535,7 @@ input:focus-visible {
   height: 44px;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--secondary);
   text-align: center;
@@ -547,7 +547,7 @@ input:focus-visible {
   padding: 0;
   overflow: auto;
   border: 0;
-  border-radius: 8px;
+  border-radius: 16px;
   background: transparent;
   color: var(--secondary);
 }
@@ -562,7 +562,7 @@ input:focus-visible {
   gap: 12px;
   padding: 24px;
   border: 1px solid var(--secondary);
-  border-radius: 8px;
+  border-radius: 16px;
   background: var(--surface);
 }
 
@@ -590,7 +590,7 @@ input:focus-visible {
   width: 36px;
   height: 36px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 8px;
   background: transparent;
   color: var(--primary);
   font-size: 25px;
@@ -612,7 +612,7 @@ input:focus-visible {
   min-height: 48px;
   padding: 12px 16px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--secondary);
 }
@@ -645,7 +645,7 @@ input:focus-visible {
   justify-content: space-between;
   padding: 12px 16px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 10px;
   color: var(--secondary);
   font-size: 16px;
 }
@@ -691,7 +691,7 @@ input:focus-visible {
   gap: 7px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
 }
 
 .import-row .field-label {
