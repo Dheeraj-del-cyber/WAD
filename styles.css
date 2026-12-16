@@ -21,7 +21,6 @@
 
 body {
   position: relative;
-  isolation: isolate;
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
@@ -32,14 +31,25 @@ body {
   line-height: 1.5;
 }
 
-body::before {
-  position: fixed;
+.home-hero {
+  position: relative;
+  isolation: isolate;
+}
+
+.home-hero::before {
+  position: absolute;
   z-index: -1;
   inset: 0;
-  background: url("img2.webp") center / cover no-repeat;
+  background: url("img2.webp") center 45% / cover no-repeat;
   content: "";
   opacity: 0.18;
   pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
+}
+
+.hero-shell {
+  padding-bottom: 0;
 }
 
 button,
