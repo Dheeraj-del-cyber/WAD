@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rollcall — Attendance</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="page">
+    <!-- Minimal Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="bio-live-dot" aria-hidden="true"></span>
+        <span class="brand-mark">Rollcall</span>
+        <span class="chip" id="cohort-count-chip">0 students</span>
+      </div>
+
+      <nav class="topbar-controls" aria-label="Session controls">
+        <select id="class-select" class="input input-compact" aria-label="Class"></select>
+        <input type="date" id="date-input" class="input input-compact" aria-label="Date" />
+        <button type="button" id="export-btn" class="btn-link">Export CSV</button>
+      </nav>
+    </header>
+
+    <!-- Poster Hero & Live Tally -->
+    <section class="hero" aria-label="Attendance overview">
+      <div class="hero-top">
+        <div class="hero-main">
+          <p class="label-sm muted-ink" id="hero-date-label">Today</p>
+          <h1 class="headline-display" id="hero-rate">0%</h1>
+        </div>
+
+        <div class="hero-bio" aria-label="Living attendance organism">
+          <svg id="bio-organism" class="bio-organism" viewBox="0 0 280 220" role="img" aria-label="Student colony visualization"></svg>
+          <span class="label-sm muted-ink bio-caption" id="bio-caption">Colony</span>
+        </div>
+      </div>
+
+      <div class="hero-stats">
+        <div class="stat-block">
+          <span class="headline-lg" id="stat-present">0</span>
+          <span class="label-sm">Present</span>
+        </div>
+        <div class="stat-block">
+          <span class="headline-lg" id="stat-absent">0</span>
+          <span class="label-sm">Absent</span>
+        </div>
+        <div class="stat-block">
+          <span class="headline-lg" id="stat-late">0</span>
+          <span class="label-sm">Late</span>
+        </div>
+        <div class="stat-block">
+          <span class="headline-lg" id="stat-unmarked">0</span>
+          <span class="label-sm">Unmarked</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Action & Filter Bar -->
+    <section class="toolbar" aria-label="Roster controls">
+      <div class="toolbar-row">
+        <div class="filter-group" role="tablist" aria-label="Filter status">
+          <button type="button" class="chip chip-active" data-filter="all">All</button>
+          <button type="button" class="chip" data-filter="present">Present</button>
+          <button type="button" class="chip" data-filter="absent">Absent</button>
+          <button type="button" class="chip" data-filter="late">Late</button>
+          <button type="button" class="chip" data-filter="unmarked">Unmarked</button>
+        </div>
+
+        <input
+          type="search"
+          id="search-input"
+          class="input search-input"
+          placeholder="Find student or roll..."
+          aria-label="Find student"
+        />
+      </div>
+
+      <div class="toolbar-actions">
+        <button type="button" id="mark-all-btn" class="btn-secondary">Mark all present</button>
+        <button type="button" id="add-student-btn" class="btn-primary">Add student</button>
+      </div>
+    </section>
+
+    <!-- Student Roster -->
+    <main class="roster-section">
+      <div class="roster-header">
+        <h2 class="headline-md">Roster</h2>
+        <div class="roster-meta">
+          <button type="button" id="add-class-btn" class="btn-link">New class</button>
+          <button type="button" id="clear-day-btn" class="btn-link">Clear day</button>
+        </div>
+      </div>
+
+      <ul id="roster-list" class="roster-list" aria-live="polite"></ul>
+
+      <div id="empty-state" class="card empty-state" hidden>
+        <p class="headline-sm">No students</p>
+        <p class="body-sm muted-ink">Add one to start tracking.</p>
+      </div>
+    </main>
+
+    <!-- Minimal Footer -->
+    <footer class="footer">
+      <span class="label-sm muted-ink">Saved locally in browser</span>
+      <button type="button" id="reset-demo-btn" class="btn-link">Reset sample</button>
+    </footer>
+  </div>
+
+  <!-- Add Student Modal -->
+  <dialog id="student-modal" class="modal">
+    <form id="student-form" class="modal-box" method="dialog">
+      <div class="modal-head">
+        <h3 class="headline-sm">Add student</h3>
+        <button type="button" class="btn-link" data-close="student-modal">Close</button>
+      </div>
+      <div class="field-group">
+        <label class="label-md" for="student-name">Name</label>
+        <input id="student-name" class="input" type="text" required placeholder="e.g. Mira Kapoor" />
+      </div>
+      <div class="field-group">
+        <label class="label-md" for="student-roll">Roll ID</label>
+        <input id="student-roll" class="input" type="text" required placeholder="e.g. CS-109" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" data-close="student-modal">Cancel</button>
+        <button type="submit" class="btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add Class Modal -->
+  <dialog id="class-modal" class="modal">
+    <form id="class-form" class="modal-box" method="dialog">
+      <div class="modal-head">
+        <h3 class="headline-sm">New class</h3>
+        <button type="button" class="btn-link" data-close="class-modal">Close</button>
+      </div>
+      <div class="field-group">
+        <label class="label-md" for="class-name">Class name</label>
+        <input id="class-name" class="input" type="text" required placeholder="e.g. Design 202" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" data-close="class-modal">Cancel</button>
+        <button type="submit" class="btn-primary">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Student History Modal -->
+  <dialog id="history-modal" class="modal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <h3 class="headline-sm" id="history-name">Student</h3>
+          <p class="label-sm muted-ink" id="history-roll"></p>
+        </div>
+        <button type="button" class="btn-link" data-close="history-modal">Close</button>
+      </div>
+
+      <div class="history-summary" id="history-summary"></div>
+      <ul class="history-list" id="history-list"></ul>
+
+      <div class="modal-actions">
+        <button type="button" id="delete-student-btn" class="btn-secondary">Remove student</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
