@@ -1,741 +1,533 @@
 (() => {
-  const STORAGE_KEY = "rollcall_redline_v1";
+  "use strict";
 
-  const todayISO = () => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, "0");
-    const d = String(now.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
-  };
+  const STORAGE_KEY = "classmate_attendance_v1";
+  const DEFAULT_THRESHOLD = 75;
+  const MAX_CLASS_COUNT = 100000;
+  let state = { threshold: DEFAULT_THRESHOLD, subjects: [] };
+  let pendingImport = [];
+  let activeSubjectId = null;
+  let parserPromises = {};
 
-  const offsetISO = (days) => {
-    const d = new Date();
-    d.setDate(d.getDate() + days);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
-  };
+  const byId = (id) => document.getElementById(id);
+  const subjectList = byId("subject-list");
+  const emptyState = byId("empty-state");
+  const subjectDialog = byId("subject-dialog");
+  const subjectForm = byId("subject-form");
+  const importDialog = byId("import-dialog");
+  const importForm = byId("import-form");
+  const importStatus = byId("import-status");
+  const formError = byId("form-error");
+  const importError = byId("import-error");
+  const attendedInput = byId("attended-input");
+  const missedInput = byId("missed-input");
+  const thresholdInput = byId("threshold-input");
 
-  const createSeedState = () => {
-    const t0 = todayISO();
-    const t1 = offsetISO(-1);
-    const t2 = offsetISO(-2);
-
-    return {
-      activeClassId: "cs-101",
-      classes: [
-        {
-          id: "cs-101",
-          name: "CS 101",
-          students: [
-            { id: "s1", roll: "01", name: "Aarav Mehta" },
-            { id: "s2", roll: "02", name: "Diya Nair" },
-            { id: "s3", roll: "03", name: "Kabir Verma" },
-            { id: "s4", roll: "04", name: "Sana Kulkarni" },
-            { id: "s5", roll: "05", name: "Rohan Das" },
-            { id: "s6", roll: "06", name: "Meera Joshi" }
-          ],
-          records: {
-            [t2]: { s1: "present", s2: "present", s3: "absent", s4: "present", s5: "late", s6: "present" },
-            [t1]: { s1: "present", s2: "late", s3: "present", s4: "present", s5: "present", s6: "absent" },
-            [t0]: { s1: "present", s2: "present", s3: "absent", s4: "late", s5: "present" }
-          }
-        },
-        {
-          id: "des-204",
-          name: "Design 204",
-          students: [
-            { id: "d1", roll: "11", name: "Tara Sen" },
-            { id: "d2", roll: "12", name: "Vivaan Rao" },
-            { id: "d3", roll: "13", name: "Ira Menon" },
-            { id: "d4", roll: "14", name: "Neel Shah" }
-          ],
-          records: {
-            [t1]: { d1: "present", d2: "present", d3: "present", d4: "absent" },
-            [t0]: { d1: "present", d2: "present", d3: "late" }
-          }
-        }
-      ]
-    };
+  const showImportStatus = (message, isError) => {
+    importStatus.textContent = message;
+    importStatus.classList.toggle("status-error", Boolean(isError));
   };
 
   const loadState = () => {
+    let raw;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return createSeedState();
-      const parsed = JSON.parse(raw);
-      if (!parsed || !Array.isArray(parsed.classes) || parsed.classes.length === 0) {
-        return createSeedState();
-      }
-      return parsed;
-    } catch {
-      return createSeedState();
-    }
-  };
-
-  let state = loadState();
-  let selectedDate = todayISO();
-  let activeFilter = "all";
-  let searchQuery = "";
-  let inspectedStudentId = null;
-
-  const saveState = () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  };
-
-  const getActiveClass = () =>
-    state.classes.find((c) => c.id === state.activeClassId) || state.classes[0];
-
-  const getStatus = (cls, date, studentId) =>
-    (cls.records[date] && cls.records[date][studentId]) || "unmarked";
-
-  const setStatus = (studentId, status) => {
-    const cls = getActiveClass();
-    if (!cls.records[selectedDate]) cls.records[selectedDate] = {};
-    const current = cls.records[selectedDate][studentId];
-    if (current === status) {
-      delete cls.records[selectedDate][studentId];
-    } else {
-      cls.records[selectedDate][studentId] = status;
-    }
-    saveState();
-    render();
-  };
-
-  const getOverallRate = (cls, studentId) => {
-    const dates = Object.keys(cls.records);
-    let marked = 0;
-    let attended = 0;
-    for (const d of dates) {
-      const st = cls.records[d][studentId];
-      if (!st) continue;
-      marked += 1;
-      if (st === "present" || st === "late") attended += 1;
-    }
-    if (marked === 0) return null;
-    return Math.round((attended / marked) * 100);
-  };
-
-  const formatDateLabel = (iso) => {
-    if (iso === todayISO()) return "Today";
-    const [y, m, d] = iso.split("-").map(Number);
-    const dt = new Date(y, m - 1, d);
-    return dt.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-  };
-
-  // DOM References
-  const classSelect = document.getElementById("class-select");
-  const dateInput = document.getElementById("date-input");
-  const cohortChip = document.getElementById("cohort-count-chip");
-  const heroDateLabel = document.getElementById("hero-date-label");
-  const heroRate = document.getElementById("hero-rate");
-  const statPresent = document.getElementById("stat-present");
-  const statAbsent = document.getElementById("stat-absent");
-  const statLate = document.getElementById("stat-late");
-  const statUnmarked = document.getElementById("stat-unmarked");
-  const searchInput = document.getElementById("search-input");
-  const rosterList = document.getElementById("roster-list");
-  const emptyState = document.getElementById("empty-state");
-  const bioOrganism = document.getElementById("bio-organism");
-  const bioCaption = document.getElementById("bio-caption");
-  const scrollProgress = document.getElementById("scroll-progress");
-  const filterChips = Array.from(document.querySelectorAll("[data-filter]"));
-
-  const studentModal = document.getElementById("student-modal");
-  const studentForm = document.getElementById("student-form");
-  const studentNameInput = document.getElementById("student-name");
-  const studentRollInput = document.getElementById("student-roll");
-
-  const classModal = document.getElementById("class-modal");
-  const classForm = document.getElementById("class-form");
-  const classNameInput = document.getElementById("class-name");
-
-  const historyModal = document.getElementById("history-modal");
-  const historyName = document.getElementById("history-name");
-  const historyRoll = document.getElementById("history-roll");
-  const historySummary = document.getElementById("history-summary");
-  const historyList = document.getElementById("history-list");
-
-  const renderClassOptions = () => {
-    classSelect.innerHTML = "";
-    for (const cls of state.classes) {
-      const opt = document.createElement("option");
-      opt.value = cls.id;
-      opt.textContent = cls.name;
-      if (cls.id === state.activeClassId) opt.selected = true;
-      classSelect.appendChild(opt);
-    }
-  };
-
-  const renderHero = (cls) => {
-    const total = cls.students.length;
-    let present = 0;
-    let absent = 0;
-    let late = 0;
-    let unmarked = 0;
-
-    for (const s of cls.students) {
-      const st = getStatus(cls, selectedDate, s.id);
-      if (st === "present") present += 1;
-      else if (st === "absent") absent += 1;
-      else if (st === "late") late += 1;
-      else unmarked += 1;
-    }
-
-    const marked = present + absent + late;
-    const rate = marked > 0 ? Math.round(((present + late) / marked) * 100) : 0;
-
-    cohortChip.textContent = `${total} ${total === 1 ? "student" : "students"}`;
-    heroDateLabel.textContent = `${cls.name} · ${formatDateLabel(selectedDate)}`;
-    heroRate.textContent = `${rate}%`;
-    statPresent.textContent = present;
-    statAbsent.textContent = absent;
-    statLate.textContent = late;
-    statUnmarked.textContent = unmarked;
-
-    renderBiomorphism(cls, rate, total);
-  };
-
-  const buildBlobPath = (cx, cy, rx, ry, pointsCount, seed, wobble) => {
-    const pts = [];
-    for (let i = 0; i < pointsCount; i += 1) {
-      const angle = (i / pointsCount) * Math.PI * 2;
-      const wave =
-        Math.sin(angle * 2 + seed) * wobble * 0.6 +
-        Math.cos(angle * 3 - seed * 1.3) * wobble * 0.4;
-      pts.push({
-        x: cx + Math.cos(angle) * (rx + wave),
-        y: cy + Math.sin(angle) * (ry + wave)
-      });
-    }
-
-    let d = "";
-    const n = pts.length;
-    for (let i = 0; i < n; i += 1) {
-      const p0 = pts[(i - 1 + n) % n];
-      const p1 = pts[i];
-      const p2 = pts[(i + 1) % n];
-      const p3 = pts[(i + 2) % n];
-      if (i === 0) d += `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} `;
-      const c1x = p1.x + (p2.x - p0.x) / 6;
-      const c1y = p1.y + (p2.y - p0.y) / 6;
-      const c2x = p2.x - (p3.x - p1.x) / 6;
-      const c2y = p2.y - (p3.y - p1.y) / 6;
-      d += `C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)} `;
-    }
-    return `${d}Z`;
-  };
-
-  const bioState = {
-    outerMembrane: null,
-    innerMembrane: null,
-    nodes: [],
-    seed: 0,
-    wobble: 8,
-    scrollPhase: 0,
-    pointer: { x: 140, y: 110, active: false },
-    rafId: null
-  };
-
-  const prefersReducedMotion = () =>
-    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-  const updateBioFrame = (timeMs) => {
-    const t = timeMs * 0.0012;
-    if (bioState.outerMembrane && bioState.innerMembrane) {
-      bioState.outerMembrane.setAttribute(
-        "d",
-        buildBlobPath(
-          140,
-          110,
-          114,
-          88,
-          10,
-          bioState.seed + 1.1 + t * 0.7 + bioState.scrollPhase,
-          bioState.wobble * 0.9
-        )
-      );
-      bioState.innerMembrane.setAttribute(
-        "d",
-        buildBlobPath(
-          140,
-          110,
-          96,
-          74,
-          10,
-          bioState.seed - t * 0.9 - bioState.scrollPhase * 1.2,
-          bioState.wobble
-        )
-      );
-    }
-
-    for (const node of bioState.nodes) {
-      const driftX = Math.sin(t * 1.1 + node.phase) * 4.5;
-      const driftY = Math.cos(t * 0.95 + node.phase * 1.3) * 4.5;
-      let cx = node.baseX + driftX;
-      let cy = node.baseY + driftY;
-
-      if (bioState.pointer.active) {
-        const dx = cx - bioState.pointer.x;
-        const dy = cy - bioState.pointer.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 0.1 && dist < 72) {
-          const push = ((72 - dist) / 72) * 14;
-          cx += (dx / dist) * push;
-          cy += (dy / dist) * push;
-        }
-      }
-
-      node.el.setAttribute(
-        "d",
-        buildBlobPath(cx, cy, node.cellR, node.cellR * 0.9, 6, node.phase + t * 1.4, 2.4)
-      );
-    }
-  };
-
-  const ensureBioLoop = () => {
-    if (prefersReducedMotion() || bioState.rafId !== null) return;
-    const tick = (now) => {
-      updateBioFrame(now);
-      bioState.rafId = requestAnimationFrame(tick);
-    };
-    bioState.rafId = requestAnimationFrame(tick);
-  };
-
-  bioOrganism.addEventListener("pointermove", (e) => {
-    const rect = bioOrganism.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    bioState.pointer.x = ((e.clientX - rect.left) / rect.width) * 280;
-    bioState.pointer.y = ((e.clientY - rect.top) / rect.height) * 220;
-    bioState.pointer.active = true;
-  });
-
-  bioOrganism.addEventListener("pointerleave", () => {
-    bioState.pointer.active = false;
-  });
-
-  const renderBiomorphism = (cls, rate, total) => {
-    const SVG_NS = "http://www.w3.org/2000/svg";
-    bioOrganism.innerHTML = "";
-
-    bioState.seed = (rate + total * 7) * 0.13;
-    bioState.wobble = 6 + ((100 - rate) / 100) * 10;
-
-    const outerMembrane = document.createElementNS(SVG_NS, "path");
-    outerMembrane.setAttribute("class", "bio-membrane-outer");
-
-    const innerMembrane = document.createElementNS(SVG_NS, "path");
-    innerMembrane.setAttribute("class", "bio-membrane");
-
-    bioState.outerMembrane = outerMembrane;
-    bioState.innerMembrane = innerMembrane;
-    bioState.nodes = [];
-
-    bioOrganism.append(outerMembrane, innerMembrane);
-
-    // Golden-angle phyllotaxis cell colony: one living cell per student
-    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-    const maxR = 64;
-    const n = cls.students.length;
-
-    cls.students.forEach((student, idx) => {
-      const status = getStatus(cls, selectedDate, student.id);
-      const r = n <= 1 ? 0 : Math.sqrt((idx + 0.5) / n) * maxR;
-      const theta = idx * goldenAngle;
-      const baseX = 140 + Math.cos(theta) * r * 1.15;
-      const baseY = 110 + Math.sin(theta) * r * 0.9;
-      const cellR = n > 14 ? 8 : n > 8 ? 11 : 14;
-
-      const cell = document.createElementNS(SVG_NS, "path");
-      cell.setAttribute("class", "bio-cell-node");
-
-      if (status === "present") {
-        cell.setAttribute("fill", "#1c1b1a");
-        cell.setAttribute("stroke", "#1c1b1a");
-        cell.setAttribute("stroke-width", "1.5");
-      } else if (status === "absent") {
-        cell.setAttribute("fill", "#e33529");
-        cell.setAttribute("stroke", "#e33529");
-        cell.setAttribute("stroke-width", "1.5");
-      } else if (status === "late") {
-        cell.setAttribute("fill", "#f3f3e9");
-        cell.setAttribute("stroke", "#e33529");
-        cell.setAttribute("stroke-width", "2");
-      } else {
-        cell.setAttribute("fill", "#f3f3e9");
-        cell.setAttribute("stroke", "#1c1b1a");
-        cell.setAttribute("stroke-width", "1");
-        cell.setAttribute("stroke-dasharray", "3 2");
-      }
-
-      const title = document.createElementNS(SVG_NS, "title");
-      title.textContent = `${student.name} — ${status}`;
-      cell.appendChild(title);
-      cell.addEventListener("click", () => openHistory(student.id));
-      bioOrganism.appendChild(cell);
-
-      bioState.nodes.push({
-        el: cell,
-        baseX,
-        baseY,
-        cellR,
-        phase: idx * 0.95
-      });
-    });
-
-    updateBioFrame(performance.now());
-    ensureBioLoop();
-    bioCaption.textContent = `${n} ${n === 1 ? "cell" : "cells"}`;
-  };
-
-  const buildStatusButton = (studentId, value, label, currentStatus) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "status-btn";
-    if (currentStatus === value) btn.classList.add(`active-${value}`);
-    btn.textContent = label;
-    btn.setAttribute("aria-pressed", String(currentStatus === value));
-    btn.addEventListener("click", () => setStatus(studentId, value));
-    return btn;
-  };
-
-  const revealedStudentIds = new Set();
-
-  const revealObserver =
-    "IntersectionObserver" in window && !prefersReducedMotion()
-      ? new IntersectionObserver(
-          (entries) => {
-            entries.forEach((entry) => {
-              if (!entry.isIntersecting) return;
-              entry.target.classList.add("is-visible");
-              if (entry.target.dataset.studentId) {
-                revealedStudentIds.add(entry.target.dataset.studentId);
-              }
-              revealObserver.unobserve(entry.target);
-            });
-          },
-          { threshold: 0.08, rootMargin: "0px 0px -24px 0px" }
-        )
-      : null;
-
-  const observeReveal = (el, delayMs = 0) => {
-    el.classList.add("scroll-reveal");
-    if (!revealObserver) {
-      el.classList.add("is-visible");
+      raw = localStorage.getItem(STORAGE_KEY);
+    } catch (error) {
+      showImportStatus("Browser storage is unavailable. Your changes may not be saved.", true);
       return;
     }
-    el.style.transitionDelay = `${delayMs}ms`;
-    revealObserver.observe(el);
-  };
+    if (!raw) return;
 
-  const updateScrollEffects = () => {
-    const doc = document.documentElement;
-    const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
-    const ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
-    if (scrollProgress) {
-      scrollProgress.style.width = `${(ratio * 100).toFixed(2)}%`;
-    }
-    if (!prefersReducedMotion()) {
-      const navProgress = Math.min(1, Math.max(0, window.scrollY / 240));
-      doc.style.setProperty("--scroll-shift", Math.min(1, window.scrollY / 320).toFixed(3));
-      doc.style.setProperty("--nav-scroll-scale", (1 - navProgress * 0.18).toFixed(3));
-      doc.style.setProperty("--nav-scroll-opacity", (1 - navProgress * 0.22).toFixed(3));
-      bioState.scrollPhase = window.scrollY * 0.008;
-    }
-  };
-
-  window.addEventListener("scroll", updateScrollEffects, { passive: true });
-
-  [
-    document.querySelector(".toolbar"),
-    document.querySelector(".roster-header"),
-    document.querySelector(".footer")
-  ].forEach((section, idx) => {
-    if (section) observeReveal(section, idx * 60);
-  });
-
-  const renderRoster = (cls) => {
-    const q = searchQuery.trim().toLowerCase();
-    const visible = cls.students.filter((s) => {
-      const st = getStatus(cls, selectedDate, s.id);
-      if (activeFilter !== "all" && st !== activeFilter) return false;
-      if (q && !s.name.toLowerCase().includes(q) && !s.roll.toLowerCase().includes(q)) {
-        return false;
+    try {
+      const saved = JSON.parse(raw);
+      if (!saved || !Array.isArray(saved.subjects)) {
+        throw new Error("Saved attendance data has an unexpected format.");
       }
-      return true;
-    });
-
-    rosterList.innerHTML = "";
-    emptyState.hidden = visible.length > 0;
-
-    const getInitials = (name) =>
-      name
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((part) => part[0].toUpperCase())
-        .join("") || "?";
-
-    visible.forEach((s, index) => {
-      const current = getStatus(cls, selectedDate, s.id);
-      const rate = getOverallRate(cls, s.id);
-
-      const li = document.createElement("li");
-      li.className = "student-card";
-      li.dataset.studentId = s.id;
-      if (revealedStudentIds.has(s.id) || !revealObserver) {
-        li.classList.add("scroll-reveal", "is-visible");
-      } else {
-        observeReveal(li, Math.min(index, 6) * 45);
-      }
-
-      const info = document.createElement("div");
-      info.className = "student-info";
-
-      const cell = document.createElement("span");
-      cell.className = `student-cell cell-${current}`;
-      cell.style.animationDelay = `${(index % 6) * -1.4}s`;
-      cell.textContent = getInitials(s.name);
-      cell.setAttribute("aria-hidden", "true");
-
-      const roll = document.createElement("span");
-      roll.className = "student-roll";
-      roll.textContent = `#${s.roll}`;
-
-      const nameBtn = document.createElement("button");
-      nameBtn.type = "button";
-      nameBtn.className = "student-name-btn";
-      nameBtn.textContent = s.name;
-      nameBtn.addEventListener("click", () => openHistory(s.id));
-
-      info.append(cell, roll, nameBtn);
-
-      const controls = document.createElement("div");
-      controls.className = "student-controls";
-
-      const rateChip = document.createElement("span");
-      rateChip.className = "chip";
-      rateChip.textContent = rate === null ? "No history" : `${rate}% overall`;
-
-      const statusGroup = document.createElement("div");
-      statusGroup.className = "status-group";
-      statusGroup.append(
-        buildStatusButton(s.id, "present", "Present", current),
-        buildStatusButton(s.id, "absent", "Absent", current),
-        buildStatusButton(s.id, "late", "Late", current)
+      const subjects = saved.subjects.filter((subject) =>
+        subject &&
+        typeof subject.id === "string" &&
+        typeof subject.name === "string" &&
+        Number.isSafeInteger(subject.attended) &&
+        Number.isSafeInteger(subject.missed) &&
+        subject.attended >= 0 &&
+        subject.missed >= 0
       );
-
-      controls.append(rateChip, statusGroup);
-      li.append(info, controls);
-      rosterList.appendChild(li);
-    });
+      const threshold = Number(saved.threshold);
+      state = {
+        subjects,
+        threshold: Number.isInteger(threshold) && threshold >= 1 && threshold <= 100
+          ? threshold
+          : DEFAULT_THRESHOLD
+      };
+      if (subjects.length !== saved.subjects.length) {
+        showImportStatus("Some invalid saved entries were skipped.", true);
+      }
+    } catch (error) {
+      showImportStatus("Saved attendance data could not be read. Add your subjects again.", true);
+    }
   };
 
-  const openHistory = (studentId) => {
-    const cls = getActiveClass();
-    const student = cls.students.find((s) => s.id === studentId);
-    if (!student) return;
-
-    inspectedStudentId = studentId;
-    historyName.textContent = student.name;
-    historyRoll.textContent = `${cls.name} · #${student.roll}`;
-
-    const dates = Object.keys(cls.records).sort((a, b) => b.localeCompare(a));
-    let p = 0;
-    let a = 0;
-    let l = 0;
-
-    historyList.innerHTML = "";
-    for (const d of dates) {
-      const st = cls.records[d][studentId];
-      if (!st) continue;
-      if (st === "present") p += 1;
-      if (st === "absent") a += 1;
-      if (st === "late") l += 1;
-
-      const li = document.createElement("li");
-      li.className = "history-item";
-      const dateSpan = document.createElement("span");
-      dateSpan.textContent = formatDateLabel(d);
-      const statusSpan = document.createElement("span");
-      statusSpan.className = "chip";
-      statusSpan.textContent = st.charAt(0).toUpperCase() + st.slice(1);
-      li.append(dateSpan, statusSpan);
-      historyList.appendChild(li);
+  const saveState = () => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      return true;
+    } catch (error) {
+      showImportStatus("Could not save your changes in this browser. Check available storage.", true);
+      return false;
     }
+  };
 
-    if (historyList.children.length === 0) {
-      const empty = document.createElement("li");
-      empty.className = "history-item";
-      empty.textContent = "No attendance recorded yet.";
-      historyList.appendChild(empty);
+  const getPercentage = (subject) => {
+    const total = subject.attended + subject.missed;
+    return total === 0 ? null : (subject.attended / total) * 100;
+  };
+
+  const formatPercentage = (value) => `${Math.round(value)}%`;
+  const createId = () => window.crypto && typeof window.crypto.randomUUID === "function"
+    ? window.crypto.randomUUID()
+    : `subject-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  const getSafeMisses = (subject) => {
+    const total = subject.attended + subject.missed;
+    if (total === 0 || subject.attended === 0) return 0;
+    return Math.max(
+      0,
+      Math.floor((subject.attended * 100) / state.threshold - total + 1e-9)
+    );
+  };
+
+  const getClassesToRecover = (subject) => {
+    if (state.threshold === 100) return null;
+    const needed = (state.threshold * (subject.attended + subject.missed) / 100 - subject.attended) /
+      (1 - state.threshold / 100);
+    return Math.max(0, Math.ceil(needed - 1e-9));
+  };
+
+  const makeAttendanceMessage = (subject) => {
+    const percentage = getPercentage(subject);
+    if (percentage === null) return { text: "Add attendance to see your allowance", className: "" };
+    if (percentage < state.threshold) {
+      if (state.threshold === 100 && subject.missed > 0) {
+        return { text: "Attend every class to reach 100%", className: "low" };
+      }
+      const count = getClassesToRecover(subject);
+      return {
+        text: `Attend ${count} ${count === 1 ? "class" : "classes"} to reach ${state.threshold}%`,
+        className: "low"
+      };
     }
+    const count = getSafeMisses(subject);
+    if (count === 0) {
+      return { text: `At your ${state.threshold}% minimum`, className: "warning" };
+    }
+    return {
+      text: `You can miss ${count} more ${count === 1 ? "class" : "classes"}`,
+      className: ""
+    };
+  };
 
-    historySummary.innerHTML = "";
-    [
-      `Present: ${p}`,
-      `Absent: ${a}`,
-      `Late: ${l}`
-    ].forEach((txt) => {
-      const chip = document.createElement("span");
-      chip.className = "chip";
-      chip.textContent = txt;
-      historySummary.appendChild(chip);
-    });
-
-    historyModal.showModal();
+  const createIconButton = (label, text, className, action) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `icon-button${className ? ` ${className}` : ""}`;
+    button.textContent = text;
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    button.addEventListener("click", action);
+    return button;
   };
 
   const render = () => {
-    const cls = getActiveClass();
-    state.activeClassId = cls.id;
-    dateInput.value = selectedDate;
-    renderClassOptions();
-    renderHero(cls);
-    renderRoster(cls);
+    subjectList.replaceChildren();
+    emptyState.hidden = state.subjects.length > 0;
+    byId("subject-count").textContent = String(state.subjects.length);
+    byId("subject-count-label").textContent = String(state.subjects.length);
+    thresholdInput.value = String(state.threshold);
+
+    for (const subject of state.subjects) {
+      const percentage = getPercentage(subject);
+      const message = makeAttendanceMessage(subject);
+      const card = document.createElement("article");
+      card.className = "subject-card";
+
+      const top = document.createElement("div");
+      top.className = "subject-top";
+      const details = document.createElement("div");
+      const title = document.createElement("h3");
+      title.className = "subject-title";
+      title.textContent = subject.name;
+      const counts = document.createElement("p");
+      counts.className = "subject-counts";
+      counts.textContent = `${subject.attended} attended · ${subject.missed} missed`;
+      details.append(title, counts);
+
+      const actions = document.createElement("div");
+      actions.className = "subject-actions";
+      actions.append(
+        createIconButton(`Edit ${subject.name}`, "✎", "", () => openSubjectDialog(subject)),
+        createIconButton(`Delete ${subject.name}`, "×", "delete", () => deleteSubject(subject.id))
+      );
+      top.append(details, actions);
+
+      const metrics = document.createElement("div");
+      metrics.className = "subject-metrics";
+      const percentageBlock = document.createElement("div");
+      const percentageValue = document.createElement("strong");
+      percentageValue.className = "percentage";
+      percentageValue.textContent = percentage === null ? "—" : formatPercentage(percentage);
+      const percentageCaption = document.createElement("span");
+      percentageCaption.className = "percentage-caption";
+      percentageCaption.textContent = "attendance";
+      percentageBlock.append(percentageValue, percentageCaption);
+
+      const track = document.createElement("div");
+      track.className = "progress-track";
+      track.setAttribute("role", "progressbar");
+      track.setAttribute("aria-label", `${subject.name} attendance`);
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuenow", String(Math.round(percentage || 0)));
+      const fill = document.createElement("div");
+      fill.className = "progress-fill";
+      fill.style.width = `${Math.max(0, Math.min(100, percentage || 0))}%`;
+      track.append(fill);
+
+      const messageElement = document.createElement("div");
+      messageElement.className = `attendance-message${message.className ? ` ${message.className}` : ""}`;
+      messageElement.textContent = message.text;
+      metrics.append(percentageBlock, track, messageElement);
+      card.append(top, metrics);
+      subjectList.append(card);
+    }
   };
 
-  // Event Listeners
-  classSelect.addEventListener("change", () => {
-    state.activeClassId = classSelect.value;
+  const openSubjectDialog = (subject) => {
+    activeSubjectId = subject ? subject.id : null;
+    formError.textContent = "";
+    byId("form-title").textContent = subject ? "Edit subject" : "Add a subject";
+    byId("form-eyebrow").textContent = subject ? "UPDATE SUBJECT DETAILS" : "SUBJECT DETAILS";
+    byId("save-subject-button").textContent = subject ? "Save changes" : "Save subject";
+    byId("subject-id").value = subject ? subject.id : "";
+    byId("subject-name").value = subject ? subject.name : "";
+    attendedInput.value = subject ? String(subject.attended) : "0";
+    missedInput.value = subject ? String(subject.missed) : "0";
+    updatePercentagePreview();
+    subjectDialog.showModal();
+    byId("subject-name").focus();
+  };
+
+  const readCount = (input) => {
+    const value = Number(input.value);
+    if (!Number.isSafeInteger(value) || value < 0 || value > MAX_CLASS_COUNT) return null;
+    return value;
+  };
+
+  const updatePercentagePreview = () => {
+    const attended = readCount(attendedInput);
+    const missed = readCount(missedInput);
+    if (attended === null || missed === null) {
+      byId("percentage-preview").textContent = "—";
+      return;
+    }
+    const total = attended + missed;
+    byId("percentage-preview").textContent = total === 0
+      ? "No classes recorded"
+      : formatPercentage((attended / total) * 100);
+  };
+
+  const deleteSubject = (id) => {
+    const subject = state.subjects.find((entry) => entry.id === id);
+    if (!subject || !window.confirm(`Remove ${subject.name} and its attendance data?`)) return;
+    state.subjects = state.subjects.filter((entry) => entry.id !== id);
+    saveState();
+    render();
+  };
+
+  const validateName = (name, excludedId) => {
+    if (!name) return "Enter a subject name.";
+    if (state.subjects.some((subject) =>
+      subject.id !== excludedId && subject.name.toLowerCase() === name.toLowerCase()
+    )) return "A subject with this name is already in your list.";
+    return "";
+  };
+
+  const loadScript = (url, key) => {
+    if (window[key]) return Promise.resolve(window[key]);
+    if (parserPromises[key]) return parserPromises[key];
+    parserPromises[key] = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = url;
+      script.crossOrigin = "anonymous";
+      script.onload = () => {
+        if (window[key]) resolve(window[key]);
+        else {
+          delete parserPromises[key];
+          reject(new Error("The document reader did not initialize."));
+        }
+      };
+      script.onerror = () => {
+        delete parserPromises[key];
+        reject(new Error("Could not load the document reader. Check your internet connection and try again."));
+      };
+      document.head.append(script);
+    });
+    return parserPromises[key];
+  };
+
+  const getPdfText = async (file) => {
+    const pdfjs = await loadScript(
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
+      "pdfjsLib"
+    );
+    pdfjs.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const pdf = await pdfjs.getDocument({ data: bytes }).promise;
+    const pages = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const lines = new Map();
+      for (const item of content.items) {
+        if (!("str" in item)) continue;
+        const y = Math.round(item.transform[5] / 3) * 3;
+        if (!lines.has(y)) lines.set(y, []);
+        lines.get(y).push(item.str);
+      }
+      pages.push(Array.from(lines.keys()).sort((a, b) => b - a)
+        .map((y) => lines.get(y).join(" ")).join("\n"));
+    }
+    return pages.join("\n");
+  };
+
+  const getDocxText = async (file) => {
+    const mammoth = await loadScript(
+      "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js",
+      "mammoth"
+    );
+    const result = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
+    return result.value;
+  };
+
+  const cleanSubjectName = (value) => value
+    .replace(/^\s*(?:subject\s*[:\-]\s*)/i, "")
+    .replace(/^[\d.)\s-]+/, "")
+    .replace(/[\s:;,\-]+$/, "")
+    .trim();
+
+  const parseAttendanceText = (text) => {
+    const candidates = new Map();
+    const lines = text.split(/\r?\n/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
+
+    const addCandidate = (nameText, attended, missed, estimated) => {
+      const name = cleanSubjectName(nameText);
+      if (!name || name.length > 80 || name.length < 2) return;
+      if (/^(subject|course|attendance|percentage|attended|missed|total|semester|student|name)$/i.test(name)) return;
+      if (!Number.isSafeInteger(attended) || !Number.isSafeInteger(missed)) return;
+      if (attended < 0 || missed < 0 || attended > MAX_CLASS_COUNT || missed > MAX_CLASS_COUNT) return;
+      const key = name.toLowerCase();
+      if (!candidates.has(key)) candidates.set(key, { name, attended, missed, estimated });
+    };
+
+    for (const line of lines) {
+      let match = line.match(/^(.+?)(?:\s*[:|,]\s*|\s+)(\d{1,5})\s*\/\s*(\d{1,5})\s*$/);
+      if (match) {
+        const attended = Number(match[2]);
+        const total = Number(match[3]);
+        if (attended <= total) addCandidate(match[1], attended, total - attended, false);
+        continue;
+      }
+
+      match = line.match(/^(.+?)\s+(?:attended\s*[:=]?\s*)(\d{1,5}).*?(?:missed|absent)\s*[:=]?\s*(\d{1,5})/i);
+      if (match) {
+        addCandidate(match[1], Number(match[2]), Number(match[3]), false);
+        continue;
+      }
+
+      match = line.match(/^(.+?)\s+(\d{1,5})\s+(\d{1,5})\s+(\d{1,3}(?:\.\d+)?)\s*%$/);
+      if (match) {
+        const attended = Number(match[2]);
+        const otherCount = Number(match[3]);
+        const percentage = Number(match[4]);
+        if (otherCount >= attended && Math.round((attended / otherCount) * 100) === Math.round(percentage)) {
+          addCandidate(match[1], attended, otherCount - attended, false);
+        } else if (Math.round((attended / (attended + otherCount)) * 100) === Math.round(percentage)) {
+          addCandidate(match[1], attended, otherCount, false);
+        }
+        continue;
+      }
+
+      match = line.match(/^(.+?)\s+(\d{1,3}(?:\.\d+)?)\s*%$/);
+      if (match) {
+        const percentage = Number(match[2]);
+        if (percentage >= 0 && percentage <= 100) {
+          addCandidate(match[1], Math.round(percentage), 100 - Math.round(percentage), true);
+        }
+      }
+    }
+
+    return Array.from(candidates.values());
+  };
+
+  const addImportRow = (subject) => {
+    const row = document.createElement("div");
+    row.className = "import-row";
+
+    const fields = [
+      { label: "Subject", value: subject.name, type: "text", min: null },
+      { label: "Attended", value: subject.attended, type: "number", min: "0" },
+      { label: "Missed", value: subject.missed, type: "number", min: "0" }
+    ];
+    for (const field of fields) {
+      const wrapper = document.createElement("div");
+      const label = document.createElement("label");
+      label.className = "field-label";
+      label.textContent = field.label;
+      const input = document.createElement("input");
+      input.className = "text-input import-value";
+      input.type = field.type;
+      input.value = String(field.value);
+      input.required = true;
+      if (field.min !== null) {
+        input.min = field.min;
+        input.step = "1";
+        input.dataset.count = "true";
+      }
+      label.htmlFor = `import-${Math.random().toString(36).slice(2)}`;
+      input.id = label.htmlFor;
+      wrapper.append(label, input);
+      row.append(wrapper);
+    }
+    row.append(createIconButton("Remove imported row", "×", "delete", () => row.remove()));
+    byId("import-rows").append(row);
+  };
+
+  byId("add-subject-button").addEventListener("click", () => openSubjectDialog(null));
+  byId("empty-add-button").addEventListener("click", () => openSubjectDialog(null));
+  [attendedInput, missedInput].forEach((input) => input.addEventListener("input", updatePercentagePreview));
+
+  subjectForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = byId("subject-name").value.trim();
+    const attended = readCount(attendedInput);
+    const missed = readCount(missedInput);
+    const error = validateName(name, activeSubjectId);
+    if (error) {
+      formError.textContent = error;
+      return;
+    }
+    if (attended === null || missed === null) {
+      formError.textContent = `Enter whole class counts from 0 to ${MAX_CLASS_COUNT}.`;
+      return;
+    }
+    if (activeSubjectId) {
+      const subject = state.subjects.find((entry) => entry.id === activeSubjectId);
+      if (!subject) {
+        formError.textContent = "This subject is no longer available. Close and try again.";
+        return;
+      }
+      Object.assign(subject, { name, attended, missed });
+    } else {
+      state.subjects.push({ id: createId(), name, attended, missed });
+    }
+    saveState();
+    subjectDialog.close();
+    render();
+  });
+
+  thresholdInput.addEventListener("change", () => {
+    const threshold = Number(thresholdInput.value);
+    if (!Number.isInteger(threshold) || threshold < 1 || threshold > 100) {
+      thresholdInput.value = String(state.threshold);
+      showImportStatus("Minimum attendance must be between 1% and 100%.", true);
+      return;
+    }
+    state.threshold = threshold;
     saveState();
     render();
   });
 
-  dateInput.addEventListener("change", () => {
-    if (dateInput.value) {
-      selectedDate = dateInput.value;
-      render();
+  byId("document-input").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    const extension = file.name.toLowerCase().split(".").pop();
+    if (extension !== "pdf" && extension !== "docx") {
+      showImportStatus("Choose a PDF or DOCX file.", true);
+      return;
+    }
+    if (file.size === 0) {
+      showImportStatus("That file is empty. Choose another document.", true);
+      return;
+    }
+
+    showImportStatus(`Reading ${file.name} locally…`, false);
+    try {
+      const text = extension === "pdf" ? await getPdfText(file) : await getDocxText(file);
+      pendingImport = parseAttendanceText(text);
+      if (pendingImport.length === 0) {
+        showImportStatus("No subject rows found. Add subjects manually, or use lines like “Math 24/30” or “Math 80%”.", true);
+        return;
+      }
+      byId("import-rows").replaceChildren();
+      pendingImport.forEach(addImportRow);
+      byId("import-hint").textContent = pendingImport.some((subject) => subject.estimated)
+        ? "Review the extracted values. Rows imported from a percentage alone use an estimated total of 100 classes."
+        : "We found these details in your document. Check the names and class counts before adding them.";
+      importError.textContent = "";
+      importDialog.showModal();
+      showImportStatus(`${pendingImport.length} subject${pendingImport.length === 1 ? "" : "s"} found in ${file.name}.`, false);
+    } catch (error) {
+      showImportStatus(error instanceof Error ? error.message : "Could not read this document.", true);
     }
   });
 
-  searchInput.addEventListener("input", () => {
-    searchQuery = searchInput.value;
-    renderRoster(getActiveClass());
+  byId("add-import-row").addEventListener("click", () => {
+    addImportRow({ name: "", attended: 0, missed: 0 });
   });
 
-  filterChips.forEach((chip) => {
-    chip.addEventListener("click", () => {
-      activeFilter = chip.dataset.filter;
-      filterChips.forEach((c) => c.classList.toggle("chip-active", c === chip));
-      renderRoster(getActiveClass());
-    });
-  });
-
-  document.getElementById("mark-all-btn").addEventListener("click", () => {
-    const cls = getActiveClass();
-    if (!cls.records[selectedDate]) cls.records[selectedDate] = {};
-    for (const s of cls.students) {
-      cls.records[selectedDate][s.id] = "present";
+  importForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    importError.textContent = "";
+    const rows = Array.from(byId("import-rows").querySelectorAll(".import-row"));
+    const imported = [];
+    const names = new Set(state.subjects.map((subject) => subject.name.toLowerCase()));
+    for (const row of rows) {
+      const inputs = Array.from(row.querySelectorAll(".import-value"));
+      const name = inputs[0].value.trim();
+      const attended = Number(inputs[1].value);
+      const missed = Number(inputs[2].value);
+      const error = validateName(name, null);
+      if (error || names.has(name.toLowerCase())) {
+        importError.textContent = error || `${name} is already in your subject list.`;
+        return;
+      }
+      if (!Number.isSafeInteger(attended) || !Number.isSafeInteger(missed) ||
+          attended < 0 || missed < 0 || attended > MAX_CLASS_COUNT || missed > MAX_CLASS_COUNT) {
+        importError.textContent = "Class counts must be whole numbers from 0 to 100000.";
+        return;
+      }
+      names.add(name.toLowerCase());
+      imported.push({ id: createId(), name, attended, missed });
     }
-    saveState();
-    render();
-  });
-
-  document.getElementById("clear-day-btn").addEventListener("click", () => {
-    const cls = getActiveClass();
-    delete cls.records[selectedDate];
-    saveState();
-    render();
-  });
-
-  document.getElementById("add-student-btn").addEventListener("click", () => {
-    studentForm.reset();
-    studentModal.showModal();
-    studentNameInput.focus();
-  });
-
-  studentForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const name = studentNameInput.value.trim();
-    const roll = studentRollInput.value.trim();
-    if (!name || !roll) return;
-
-    const cls = getActiveClass();
-    cls.students.push({
-      id: `stu_${Date.now()}`,
-      roll,
-      name
-    });
-    saveState();
-    studentModal.close();
-    render();
-  });
-
-  document.getElementById("add-class-btn").addEventListener("click", () => {
-    classForm.reset();
-    classModal.showModal();
-    classNameInput.focus();
-  });
-
-  classForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const name = classNameInput.value.trim();
-    if (!name) return;
-
-    const id = `cls_${Date.now()}`;
-    state.classes.push({
-      id,
-      name,
-      students: [],
-      records: {}
-    });
-    state.activeClassId = id;
-    saveState();
-    classModal.close();
-    render();
-  });
-
-  document.getElementById("delete-student-btn").addEventListener("click", () => {
-    if (!inspectedStudentId) return;
-    const cls = getActiveClass();
-    cls.students = cls.students.filter((s) => s.id !== inspectedStudentId);
-    for (const d of Object.keys(cls.records)) {
-      delete cls.records[d][inspectedStudentId];
+    if (imported.length === 0) {
+      importError.textContent = "Add at least one subject before saving.";
+      return;
     }
-    inspectedStudentId = null;
+    state.subjects.push(...imported);
     saveState();
-    historyModal.close();
+    importDialog.close();
     render();
+    showImportStatus(`${imported.length} subject${imported.length === 1 ? "" : "s"} added.`, false);
   });
 
-  document.getElementById("export-btn").addEventListener("click", () => {
-    const cls = getActiveClass();
-    const rows = [["Class", "Date", "Roll ID", "Student", "Status"]];
-    for (const s of cls.students) {
-      rows.push([cls.name, selectedDate, s.roll, s.name, getStatus(cls, selectedDate, s.id)]);
-    }
-    const csv = rows
-      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${cls.name.toLowerCase().replace(/\s+/g, "-")}-${selectedDate}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  document.querySelectorAll("[data-close-dialog]").forEach((button) => {
+    button.addEventListener("click", () => subjectDialog.close());
+  });
+  document.querySelectorAll("[data-close-import]").forEach((button) => {
+    button.addEventListener("click", () => importDialog.close());
   });
 
-  document.getElementById("reset-demo-btn").addEventListener("click", () => {
-    state = createSeedState();
-    selectedDate = todayISO();
-    activeFilter = "all";
-    searchQuery = "";
-    searchInput.value = "";
-    filterChips.forEach((c) => c.classList.toggle("chip-active", c.dataset.filter === "all"));
-    saveState();
-    render();
-  });
-
-  document.querySelectorAll("[data-close]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.getElementById(btn.dataset.close).close();
-    });
-  });
-
+  loadState();
   render();
-  updateScrollEffects();
 })();
