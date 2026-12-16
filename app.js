@@ -438,7 +438,10 @@
       scrollProgress.style.width = `${(ratio * 100).toFixed(2)}%`;
     }
     if (!prefersReducedMotion()) {
+      const navProgress = Math.min(1, Math.max(0, window.scrollY / 240));
       doc.style.setProperty("--scroll-shift", Math.min(1, window.scrollY / 320).toFixed(3));
+      doc.style.setProperty("--nav-scroll-scale", (1 - navProgress * 0.18).toFixed(3));
+      doc.style.setProperty("--nav-scroll-opacity", (1 - navProgress * 0.22).toFixed(3));
       bioState.scrollPhase = window.scrollY * 0.008;
     }
   };
